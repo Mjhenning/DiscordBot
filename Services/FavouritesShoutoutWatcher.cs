@@ -4,6 +4,7 @@
 // it when the name comes back so mods never chase a repost.
 
 namespace DiscordBot.Services;
+using System.Threading;
 using Discord;
 using Discord.WebSocket;
 using DiscordBot;
@@ -20,6 +21,7 @@ public class FavouritesShoutoutWatcher : IDisposable
 
     readonly ulong _channelId;
     DateTime _lastFileEvent = DateTime.MinValue;
+    int _resyncRequested;
     bool _channelMissingLogged;
 
     public FavouritesShoutoutWatcher(
@@ -60,16 +62,29 @@ public class FavouritesShoutoutWatcher : IDisposable
 
     async Task HandleFileChangeAsync()
     {
-        if (DateTime.UtcNow - _lastFileEvent < TimeSpan.FromMilliseconds(300)) return;
-        _lastFileEvent = DateTime.UtcNow;
+        if (DateTime.UtcNow - _lastFileEvent < TimeSpan.FromMilliseconds(300))
+        {
+            Interlocked.Exchange(ref _resyncRequested, 1);
+            return;
+        }
 
+        _lastFileEvent = DateTime.UtcNow;
+        await ResyncAfterDelayAsync();
+    }
+
+    async Task ResyncAfterDelayAsync()
+    {
         await Task.Delay(50);
         await SyncAsync();
     }
 
     async Task SyncAsync()
     {
-        if (!_syncLock.Wait(0)) return;
+        if (!_syncLock.Wait(0))
+        {
+            Interlocked.Exchange(ref _resyncRequested, 1);
+            return;
+        }
 
         try
         {
@@ -145,6 +160,9 @@ public class FavouritesShoutoutWatcher : IDisposable
         finally
         {
             _syncLock.Release();
+
+            if (Interlocked.Exchange(ref _resyncRequested, 0) == 1)
+                _ = ResyncAfterDelayAsync();
         }
     }
 
