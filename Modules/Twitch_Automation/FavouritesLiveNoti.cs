@@ -165,8 +165,8 @@ public class FavouritesLiveNoti
         if (!_data.Entries.TryGetValue(broadcasterLogin, out FavouritesEntry? entry))
             return;
 
-        // twitch only, skip discord notification
-        if (entry.Type == 2)
+        // discord tag controls the go-live embed
+        if (!entry.HasTag(FavouriteTags.Discord))
             return;
 
         string messageTemplate = entry.Message;
