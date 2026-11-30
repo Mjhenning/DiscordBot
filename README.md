@@ -294,6 +294,8 @@ DiscordBot/
 
 All secrets and IDs are read from environment variables in `Config.cs` (static readonly fields). See `.env.example` for the full list. `Config.cs` is gitignored and not committed to the repository.
 
+Every ID is optional. A blank or invalid ID disables only the feature that needs it and logs a `[Config] DISABLED` line at startup. Tokens, client ID, and client secret remain required. Fresh clones must create their own `Config.cs` with `ulong` ID fields parsed through an optional helper that returns `0` when the variable is missing. Reaction role commands are unaffected by this gating.
+
 ### Data Files (gitignored)
 
 The `Data/` directory holds all runtime state and is fully gitignored. On first run, the bot creates these files automatically:

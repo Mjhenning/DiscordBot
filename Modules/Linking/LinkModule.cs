@@ -190,6 +190,8 @@ public class LinkModule : InteractionModuleBase<SocketInteractionContext>
 
     async Task LogModChannel(string discordUsername, ulong discordId, string twitchName, string twitchId)
     {
+        if (Config.ModLogChannelId == 0) return;
+
         try
         {
             var channel = _discord.GetChannel(Config.ModLogChannelId) as IMessageChannel;

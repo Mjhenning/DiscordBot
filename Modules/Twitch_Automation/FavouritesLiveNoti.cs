@@ -43,7 +43,7 @@ public class FavouritesLiveNoti
 
         // sweep stream.online subs left by the old watcher so the websocket
         // budget stays clear for the main notifier
-        _ = CleanupStaleSubscriptionsAsync();
+        if (Config.TwitchUserId != 0) _ = CleanupStaleSubscriptionsAsync();
 
         _timer = new Timer(PollIntervalMs)
         {
@@ -73,7 +73,7 @@ public class FavouritesLiveNoti
                 if (sub.Type == "stream.online" &&
                     sub.Condition.TryGetValue("broadcaster_user_id", out string? uid) &&
                     uid != null &&
-                    uid != Config.TwitchUserId)
+                    uid != Config.TwitchUserId.ToString())
                 {
                     await _twitchClient.ExecuteAsync(
                         TwitchProfile.Broadcaster,
@@ -162,6 +162,7 @@ public class FavouritesLiveNoti
     // builds and sends the themed go-live embed for a broadcaster.
     async Task PostLiveNotificationAsync(string broadcasterLogin, bool checkRecentHistory = false, DateTime streamStartedAt = default)
     {
+        if (Config.FavouritesNotifyChannelId == 0) return;
         if (!_data.Entries.TryGetValue(broadcasterLogin, out FavouritesEntry? entry))
             return;
 

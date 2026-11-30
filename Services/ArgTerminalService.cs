@@ -28,6 +28,8 @@ public class ArgTerminalService
         _data.LoggedInUsers.Clear();
         _data.activeUsers = 0;
 
+        if (Config.GuildId == 0) return;
+
         SocketGuild? guild = _client.GetGuild(Config.GuildId);
 
         if (guild == null)
@@ -232,6 +234,8 @@ public class ArgTerminalService
     public async Task RefreshEmbeds(ARGEmbed_Type embedType)
     {
         if (_data.PublishedChannelId == 0) return;
+
+        if (Config.GuildId == 0) return;
 
         SocketGuild? guild = _client.GetGuild(Config.GuildId);
 

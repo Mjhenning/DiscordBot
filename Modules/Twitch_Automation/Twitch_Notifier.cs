@@ -99,7 +99,7 @@ public class Twitch_Notifier
         Logger.Log($"[Info] Notifier OnWebsocketConnected fired — IsReconnect: {e.IsRequestedReconnect}, SessionId: {_eventSubClient.SessionId}");
 
         // on reconnect, Twitch reuses existing subscriptions, no need to re-register
-        if (!e.IsRequestedReconnect)
+        if (!e.IsRequestedReconnect && Config.TwitchUserId != 0)
         {
             //-------- stream.online --------
             try
@@ -111,7 +111,7 @@ public class Twitch_Notifier
                     api => api.Helix.EventSub.CreateEventSubSubscriptionAsync(
                         "stream.online",
                         "1",
-                        new Dictionary<string, string> { { "broadcaster_user_id", Config.TwitchUserId } },
+                        new Dictionary<string, string> { { "broadcaster_user_id", Config.TwitchUserId.ToString() } },
                         TwitchLib.Api.Core.Enums.EventSubTransportMethod.Websocket,
                         _eventSubClient.SessionId
                     )
@@ -131,7 +131,7 @@ public class Twitch_Notifier
                     api => api.Helix.EventSub.CreateEventSubSubscriptionAsync(
                         "stream.offline",
                         "1",
-                        new Dictionary<string, string> { { "broadcaster_user_id", Config.TwitchUserId } },
+                        new Dictionary<string, string> { { "broadcaster_user_id", Config.TwitchUserId.ToString() } },
                         TwitchLib.Api.Core.Enums.EventSubTransportMethod.Websocket,
                         _eventSubClient.SessionId
                     )
@@ -153,7 +153,7 @@ public class Twitch_Notifier
                     api => api.Helix.EventSub.CreateEventSubSubscriptionAsync(
                         "channel.update",
                         "2",
-                        new Dictionary<string, string> { { "broadcaster_user_id", Config.TwitchUserId } },
+                        new Dictionary<string, string> { { "broadcaster_user_id", Config.TwitchUserId.ToString() } },
                         TwitchLib.Api.Core.Enums.EventSubTransportMethod.Websocket,
                         _eventSubClient.SessionId
                     )
@@ -257,6 +257,8 @@ public class Twitch_Notifier
     // posts the go-live embed to Discord and starts the live updater loop
     async Task OnStreamReceived()
     {
+        if (Config.TwitchNotifyChannelId == 0) return;
+
         Logger.Log("[Info] OnStreamReceived called");
 
         ITextChannel? channel =
@@ -282,7 +284,8 @@ public class Twitch_Notifier
             TwitchSession.ViewerCount
         );
 
-        IUserMessage posted = await channel.SendMessageAsync(text: $"<@&{Config.TwitchNotifyRoleId}>", embed: embed);
+        string mention = Config.TwitchNotifyRoleId == 0 ? "" : $"<@&{Config.TwitchNotifyRoleId}>";
+        IUserMessage posted = await channel.SendMessageAsync(text: mention, embed: embed);
 
         await _sessionLock.WaitAsync();
         try

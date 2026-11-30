@@ -35,6 +35,7 @@ DiscordSocketClient client = new DiscordSocketClient(new DiscordSocketConfig
 });
 
     Logger.Init(client);
+    ConfigGate.LogDisabled();
 
 //----------------------------SERVICE PROVIDER----------------------------
 // service provider: registers singletons for DI injection into modules.
@@ -202,7 +203,8 @@ client.Ready += async () =>
     
     // // use RegisterCommandsToGuildAsync(guildId) during development for instant updates
     // // switch to RegisterCommandsGloballyAsync() for production, up to 1hr propagation
-    await interactions.RegisterCommandsToGuildAsync(Config.GuildId, deleteMissing: true);
+    if (Config.GuildId != 0)
+        await interactions.RegisterCommandsToGuildAsync(Config.GuildId, deleteMissing: true);
     
     Logger.Log($"[Info] Bot is ready — logged in as {client.CurrentUser.Username}#{client.CurrentUser.Discriminator}");
     Logger.Log($"[Info] Serving {client.Guilds.Count} guild(s)");
@@ -274,18 +276,22 @@ client.UserJoined += async member =>
 {
     Logger.Log($"[Info] {member.Username} joined {member.Guild.Name}");
 
-    SocketRole role = member.Guild.GetRole(Config.AutoRoleId);
-    if (role != null)
+    if (Config.AutoRoleId != 0)
     {
-        await member.AddRoleAsync(role, new RequestOptions { AuditLogReason = "Auto role for new member" });
-        Logger.Log($"[Info] Auto role '{role.Name}' assigned to {member.Username}");
-    }
-    else
-    {
-        Logger.Log($"[Warning] Auto role ID {Config.AutoRoleId} not found in {member.Guild.Name}");
+        SocketRole role = member.Guild.GetRole(Config.AutoRoleId);
+        if (role != null)
+        {
+            await member.AddRoleAsync(role, new RequestOptions { AuditLogReason = "Auto role for new member" });
+            Logger.Log($"[Info] Auto role '{role.Name}' assigned to {member.Username}");
+        }
+        else
+        {
+            Logger.Log($"[Warning] Auto role ID {Config.AutoRoleId} not found in {member.Guild.Name}");
+        }
     }
 
-    if (member.Guild.GetChannel(Config.WelcomeChannelId) is IMessageChannel channel)
+    if (Config.WelcomeChannelId != 0 &&
+        member.Guild.GetChannel(Config.WelcomeChannelId) is IMessageChannel channel)
     {
         string msg = Config.WelcomeMessages[Random.Shared.Next(Config.WelcomeMessages.Length)]
             .Replace("{user}", member.Mention)
@@ -305,6 +311,7 @@ client.UserJoined += async member =>
 client.MessageReceived += async message =>
 {
     if (message.Author.IsBot) return;
+    if (Config.TodoCaptureChannelId == 0) return;
     if (message.Channel.Id != Config.TodoCaptureChannelId) return;
     if (string.IsNullOrWhiteSpace(message.Content)) return;
 
