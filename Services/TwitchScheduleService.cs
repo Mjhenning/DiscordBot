@@ -34,6 +34,8 @@ public class TwitchScheduleService
 
     public async Task<string?> CreateSegmentAsync(ScheduleEntry entry)
     {
+        if (Config.TwitchUserId == 0) return null;
+
         CreateChannelStreamSegmentRequest payload = new()
         {
             StartTime   = entry.ScheduledAtParsed.UtcDateTime,
@@ -47,7 +49,7 @@ public class TwitchScheduleService
             payload.CategoryId = entry.CategoryId;
 
         var response = await _tokens.WithTokenRetryAsync(TwitchProfile.Broadcaster, token =>
-            _api.Helix.Schedule.CreateChannelStreamScheduleSegmentAsync(Config.TwitchUserId, payload, token));
+            _api.Helix.Schedule.CreateChannelStreamScheduleSegmentAsync(Config.TwitchUserId.ToString(), payload, token));
 
         string? segmentId = response?.Schedule?.Segments?.FirstOrDefault()?.Id;
 
@@ -61,9 +63,11 @@ public class TwitchScheduleService
 
     public async Task DeleteSegmentAsync(string segmentId)
     {
+        if (Config.TwitchUserId == 0) return;
+
         await _tokens.WithTokenRetryAsync(TwitchProfile.Broadcaster, async token =>
         {
-            await _api.Helix.Schedule.DeleteChannelStreamScheduleSegmentAsync(Config.TwitchUserId, segmentId, token);
+            await _api.Helix.Schedule.DeleteChannelStreamScheduleSegmentAsync(Config.TwitchUserId.ToString(), segmentId, token);
             return true; // WithTokenRetryAsync is generic; Delete has no return value, so dummy it
         });
 

@@ -669,6 +669,8 @@ public class UserManagementModule : InteractionModuleBase<SocketInteractionConte
 
      async Task LogModChannel(string action, Color color, HashSet<ulong> users, string? reason)
     {
+        if (Config.ModLogChannelId == 0) return;
+
         try
         {
             var channel = Context.Client.GetChannel(Config.ModLogChannelId) as IMessageChannel;

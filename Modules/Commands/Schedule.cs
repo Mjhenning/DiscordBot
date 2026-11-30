@@ -298,7 +298,7 @@ public class ScheduleModule : InteractionModuleBase<SocketInteractionContext>
         }
 
         Embed embed        = BuildScheduleEmbed();
-        string roleMention = $"<@&{Config.ScheduleNotiRoleId}>";
+        string roleMention = Config.ScheduleNotiRoleId == 0 ? "" : $"<@&{Config.ScheduleNotiRoleId}>";
 
         IUserMessage posted = await channel.SendMessageAsync(text: roleMention, embed: embed);
         _data.SetPublished(posted.Id, channelId, ScheduleData.GetCurrentWeekStart());

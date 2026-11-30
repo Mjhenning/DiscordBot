@@ -3,16 +3,33 @@
 // between the Discord bot (go-live embeds) and the Twitch bot (first-chat shoutouts).
 
 namespace DiscordBot.Data;
+using DiscordBot;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-public record FavouritesEntry(string Message, int Type, string? AgeRating = null); // type: 0 both, 1 discord, 2 twitch; ageRating: "17+", "18+", etc.
+public static class FavouriteTags
+{
+    public const string Discord = "discord";
+    public const string Twitch = "twitch";
+    public const string Shoutout = "shoutout";
+
+    public static readonly string[] All = [Discord, Twitch, Shoutout];
+}
+
+public sealed class FavouritesEntry
+{
+    public string Message { get; set; } = "";
+    public HashSet<string> Tags { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? AgeRating { get; set; }
+
+    public bool HasTag(string tag) => Tags.Contains(tag);
+}
 
 public class FavouritesData
 {
     const string FilePath = "Data/favourites.json";
 
-    // usernames seeded on first run, edited afterwards by hand or future commands
+    // usernames seeded on first run, edited afterwards by hand or commands
     static readonly Dictionary<string, string> DefaultFavourites = new(StringComparer.OrdinalIgnoreCase)
     {
         { "Siigynn",   "Fox's favourite matcha obsessed herbalist is live!! Whether it's {game} or karaoke, she's always a blast to have around! 💚" },
@@ -31,16 +48,19 @@ public class FavouritesData
 
     public FavouritesData()
     {
-        Initialize();
+        Load(migrate: true);
     }
 
-    void Initialize() // runs on construction
+    // reload after an external edit, without writing legacy migrations back
+    public void Reload() => Load(migrate: false);
+
+    void Load(bool migrate)
     {
-        if (!File.Exists(FilePath)) // first run, seed the curated default list
+        if (!File.Exists(FilePath))
         {
             Entries = new Dictionary<string, FavouritesEntry>(StringComparer.OrdinalIgnoreCase);
             foreach (var kv in DefaultFavourites)
-                Entries[kv.Key] = new FavouritesEntry(kv.Value, 0);
+                Entries[kv.Key] = new FavouritesEntry { Message = kv.Value, Tags = DefaultTags() };
             Save();
             return;
         }
@@ -51,59 +71,152 @@ public class FavouritesData
 
         if (raw == null) return;
 
+        bool needsSave = false;
+
         foreach (var prop in raw.Properties())
         {
             string username = prop.Name;
             var token = prop.Value;
 
-            // old format: just the string
+            // old string format: treat as both twitch and discord
             if (token.Type == JTokenType.String)
             {
-                string msg = token.Value<string>() ?? "";
-                Entries[username] = new FavouritesEntry(msg, 0);
+                Entries[username] = new FavouritesEntry
+                {
+                    Message = token.Value<string>() ?? "",
+                    Tags = DefaultTags()
+                };
+                needsSave = true;
                 continue;
             }
 
-            // new format: object { message, type, ageRating? }
-            if (token.Type == JTokenType.Object)
+            if (token.Type != JTokenType.Object) continue;
+
+            var obj = (JObject)token;
+            string msg = obj.Value<string>("message") ?? "";
+            string? ageRating = obj.Value<string>("ageRating");
+            if (string.IsNullOrWhiteSpace(ageRating)) ageRating = null;
+
+            HashSet<string> tags;
+            var tagsToken = obj["tags"];
+
+            if (tagsToken is JArray arr)
             {
-                var obj = (JObject)token;
-                string msg = obj.Value<string>("message") ?? "";
-                int type = obj.Value<int?>("type") ?? 0;
-                string? ageRating = obj.Value<string>("ageRating");
-                if (string.IsNullOrWhiteSpace(ageRating)) ageRating = null;
+                tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var tagToken in arr)
+                {
+                    string? rawTag = tagToken.Value<string>();
+                    if (string.IsNullOrWhiteSpace(rawTag)) continue;
 
-                if (type < 0 || type > 2) type = 0;
-
-                Entries[username] = new FavouritesEntry(msg, type, ageRating);
-                continue;
+                    string tag = rawTag.Trim().ToLowerInvariant();
+                    if (FavouriteTags.All.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                        tags.Add(tag);
+                    else
+                        Logger.Log($"[FavData] Unknown tag '{rawTag}' for {username}, ignoring");
+                }
             }
+            else if (obj["type"] != null)
+            {
+                int type = obj.Value<int?>("type") ?? 0;
+                tags = type switch
+                {
+                    1 => new HashSet<string>([FavouriteTags.Discord], StringComparer.OrdinalIgnoreCase),
+                    2 => new HashSet<string>([FavouriteTags.Twitch], StringComparer.OrdinalIgnoreCase),
+                    _ => DefaultTags()
+                };
+                needsSave = true;
+            }
+            else
+            {
+                tags = DefaultTags();
+                needsSave = true;
+            }
+
+            Entries[username] = new FavouritesEntry
+            {
+                Message = msg,
+                Tags = tags,
+                AgeRating = ageRating
+            };
         }
+
+        if (migrate && needsSave) Save();
     }
 
-    public void Save() // serialize entries and write to file
+    static HashSet<string> DefaultTags() =>
+        new([FavouriteTags.Twitch, FavouriteTags.Discord], StringComparer.OrdinalIgnoreCase);
+
+    public void Save()
     {
         var dict = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var kv in Entries)
         {
+            string[] tags = kv.Value.Tags
+                .Where(t => FavouriteTags.All.Contains(t, StringComparer.OrdinalIgnoreCase))
+                .Select(t => t.ToLowerInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(t => t)
+                .ToArray();
+
             string msg = kv.Value.Message ?? "";
-            int type = kv.Value.Type;
-            string? ageRating = string.IsNullOrWhiteSpace(kv.Value.AgeRating) ? null : kv.Value.AgeRating.Trim();
+            if (tags.Contains(FavouriteTags.Discord, StringComparer.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(msg))
+                msg = "[missing message for discord notification]";
 
-            if (type < 0 || type > 2) type = 0;
-            if (type == 1 && string.IsNullOrWhiteSpace(msg))
-                msg = "[missing message for discord-only entry]";
-
-            if (type == 2 && msg == null)
-                msg = "";
-
-            dict[kv.Key] = new { message = msg, type, ageRating };
+            dict[kv.Key] = new
+            {
+                message = msg,
+                tags,
+                ageRating = string.IsNullOrWhiteSpace(kv.Value.AgeRating) ? null : kv.Value.AgeRating.Trim()
+            };
         }
 
-        string json = JsonConvert.SerializeObject(dict, Formatting.Indented);
-        File.WriteAllText(FilePath, json);
+        File.WriteAllText(FilePath, JsonConvert.SerializeObject(dict, Formatting.Indented));
     }
 
     // case-insensitive lookup, Twitch logins come through lowercase
     public bool Contains(string username) => Entries.ContainsKey(username);
+
+    public bool Add(string username, IEnumerable<string> tags, string? ageRating)
+    {
+        if (Entries.ContainsKey(username)) return false;
+
+        Entries[username] = new FavouritesEntry
+        {
+            Message = "",
+            Tags = new HashSet<string>(
+                tags.Where(t => FavouriteTags.All.Contains(t, StringComparer.OrdinalIgnoreCase))
+                    .Select(t => t.ToLowerInvariant()),
+                StringComparer.OrdinalIgnoreCase),
+            AgeRating = string.IsNullOrWhiteSpace(ageRating) ? null : ageRating.Trim()
+        };
+        return true;
+    }
+
+    public bool HasTag(string username, string tag) =>
+        Entries.TryGetValue(username, out FavouritesEntry? entry) && entry.HasTag(tag);
+
+    public void SetTags(string username, IEnumerable<string> tags)
+    {
+        if (!Entries.TryGetValue(username, out FavouritesEntry? entry)) return;
+
+        entry.Tags = new HashSet<string>(
+            tags.Where(t => FavouriteTags.All.Contains(t, StringComparer.OrdinalIgnoreCase))
+                .Select(t => t.ToLowerInvariant()),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    public void SetAgeRating(string username, string? ageRating)
+    {
+        if (!Entries.TryGetValue(username, out FavouritesEntry? entry)) return;
+        entry.AgeRating = string.IsNullOrWhiteSpace(ageRating) ? null : ageRating.Trim();
+    }
+
+    public void SetMessage(string username, string message)
+    {
+        if (!Entries.TryGetValue(username, out FavouritesEntry? entry)) return;
+        entry.Message = message;
+    }
+
+    public bool Remove(string username) => Entries.Remove(username);
 }

@@ -74,7 +74,7 @@ A feature-rich Discord bot built in C# for the channel **F0XTA1L**. Built with [
     - `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` - Twitch API credentials
     - `TWITCH_CHANNEL_NAME` / `TWITCH_USER_ID` - Your Twitch channel name and numeric ID
     - `TWITCH_BOT_NAME` - Your Twitch bot account username (used for IRC chat connection)
-   - `FOX_DISCORD_ID` - Your Discord user ID (used for collab view filtering)
+   - `BOT_OWNER_ID` - Your Discord user ID (used for collab view filtering and favourite message requests)
    
    Channel and role IDs (all numeric):
    - `TWITCH_NOTIFY_CHANNEL_ID` - Where go-live notifications post
@@ -141,6 +141,9 @@ The bot will:
 | `/moderate` | Open the user management menu: warn, ban, kick, manage roles, or assign live guest role (testing) |
 | `/collab` | Start a collaboration request: pick date, fill modal, invite collaborators, confirm and send DMs (requires "Proxy Hosts" and "🔧 Processes" roles) |
 | `/postlink` | Post the account linking embed with a "Link Twitch" button to the current channel |
+| `/shoutout add <username> [ageRating]` | Add a favourite, choose tags from a menu, and request a custom go-live message from the owner when the discord tag is set |
+| `/shoutout edit [ageRating]` | Pick an existing favourite from a menu and update its tags and rating |
+| `/shoutout remove` | Pick an existing favourite from a menu and delete it entirely |
 
 ### AETHER-OS Terminal
 
@@ -166,6 +169,9 @@ The bot will:
 ### Reaction Roles (`Modules/Commands/ReactionRoles.cs`)
 Multi-step interactive wizard. The add flow: select channel → select message (last 5 shown) → capture emoji via real Discord reaction → choose roles to add/remove → confirm. The remove flow: multi-select from configured entries → confirm deletion. Uses an in-memory session dictionary keyed by user ID. Data persists to `Data/reaction_roles.json`.
 
+### Favourite Shoutouts (`Modules/Commands/ShoutoutModule.cs`)
+Mod only. Add, edit, and remove favourites through select menus instead of editing JSON by hand. Tags are independent switches: `discord` posts go-live embeds, `twitch` keeps first-chat automated shoutouts, and `shoutout` mirrors the name into a dedicated Discord channel. Adding the `discord` tag DMs the owner a button that opens a modal for the custom go-live message.
+
 ### Stream Schedule (`Modules/Commands/Schedule.cs` + `Modules/Data/ScheduleData.cs` + `Services/TwitchScheduleService.cs`)
 Weekly schedule manager with four actions: Add (day picker → modal with title, time, optional game name that resolves a Twitch category ID), Remove (multi-select), View (ephemeral embed), and Publish (posts styled embed with role mention, or refreshes existing message). Auto-resets weekly via a timer (Sunday 23:30). Entries are synced to the Twitch channel schedule API.
 
@@ -176,7 +182,7 @@ Full collaboration request pipeline: date picker → modal (title, time, game, e
 EventSub websocket handler for `stream.online`, `stream.offline`, and `channel.update`. On live: fetches stream info and avatar, posts a rich embed with role ping, starts a 60s polling loop that updates viewer count and thumbnail. On offline: updates embed with duration and VOD link. Thread-safe via `SemaphoreSlim`.
 
 ### Favourite Streamer Alerts (`Modules/Twitch_Automation/FavouritesLiveNoti.cs` + `Modules/Data/FavouritesData.cs`)
-Watches the curated favourites list and posts themed go-live embeds with custom notification messages to a dedicated channel. Instead of EventSub subscriptions (each `stream.online` subscription costs one point of the websocket's 10-point budget), it polls the Get Streams API every minute with the full watchlist in a single call and posts only on an offline-to-live transition. On startup it also sweeps any leftover `stream.online` subscriptions from the old EventSub era so the main notifier keeps its budget. The list is data-driven: `FavouritesData` loads `Data/favourites.json` (seeded with defaults on first run, edit the file to add or remove streamers). Entries can optionally include an `ageRating` (e.g. `"16+"`, `"18+"`); ratings of 18+ and higher add an indented mature-audience warning to the Discord go-live embed, while lower or missing ratings add nothing. The same JSON is read by the Twitch bot (`../DiscordBot/Data/favourites.json`), which auto-shouts out favourited streamers the first time they talk during a stream.
+Watches the curated favourites list and posts themed go live embeds with custom notification messages to a dedicated channel. Instead of EventSub subscriptions (each `stream.online` subscription costs one point of the websocket's 10-point budget), it polls the Get Streams API every minute with the full watchlist in a single call and posts only on an offline to live transition. On startup it also sweeps any leftover `stream.online` subscriptions from the old EventSub era so the main notifier keeps its budget. The list is data driven: `FavouritesData` loads `Data/favourites.json` (seeded with defaults on first run, edit the file or use `/shoutout` to change it). Each entry has independent `tags`: `discord` posts go live embeds, `twitch` keeps first chat automated shoutouts in the Twitch bot, and `shoutout` mirrors the name into a dedicated Discord channel. Legacy string entries and `type` values migrate on load. Entries can optionally include an `ageRating` (e.g. `"16+"`, `"18+"`); ratings of 18+ and higher add an indented mature audience warning to the Discord go live embed, while lower or missing ratings add nothing. The same JSON is read by the Twitch bot (`../DiscordBot/Data/favourites.json`), which greets entries with the `twitch` tag the first time they talk during a stream.
 
 ### Twitch Redemption Handler (`Modules/Twitch_Automation/TwitchRedeemHandler.cs` + `Redeems/`)
 Routes fulfilled channel point redemptions by reward ID: suggestions post an embed with a "Mark Complete" button, quotes parse input (`Quote text - Source, Year`) and append to a shared JSON file for OBS overlay integration.
@@ -222,7 +228,8 @@ DiscordBot/
 ├── Modules/
 │   ├── Commands/
 │   │   ├── ReactionRoles.cs        # /reactionrole wizard (add/remove)
-│   │   └── Schedule.cs             # /streamschedule and /resetschedule
+│   │   ├── Schedule.cs             # /streamschedule and /resetschedule
+│   │   └── ShoutoutModule.cs       # /shoutout add, edit, remove and owner DM modal
 │   ├── Moderation/
 │   │   ├── ModerationLogs.cs       # Audit event handler (messages, members, voice)
 │   │   └── UserManagement.cs       # /moderate moderation menu (testing)
@@ -287,6 +294,8 @@ DiscordBot/
 
 All secrets and IDs are read from environment variables in `Config.cs` (static readonly fields). See `.env.example` for the full list. `Config.cs` is gitignored and not committed to the repository.
 
+Every ID is optional. A blank or invalid ID disables only the feature that needs it and logs a `[Config] DISABLED` line at startup. Tokens, client ID, and client secret remain required. Fresh clones must create their own `Config.cs` with `ulong` ID fields parsed through an optional helper that returns `0` when the variable is missing. Reaction role commands are unaffected by this gating.
+
 ### Data Files (gitignored)
 
 The `Data/` directory holds all runtime state and is fully gitignored. On first run, the bot creates these files automatically:
@@ -296,7 +305,7 @@ The `Data/` directory holds all runtime state and is fully gitignored. On first 
 | `Data/reactions.json` | Reaction role configurations (message ID, channel, emoji, roles) |
 | `Data/schedule.json` | Stream schedule entries, published message state, week tracking |
 | `Data/collabs.json` | Collaboration requests with participant statuses |
-| `Data/favourites.json` | Favourite streamer list with custom go-live alert messages. Object format: `{ "username": { "message": "...", "type": 0, "ageRating": "18+" } }` where type `0` = both, `1` = Discord only (message required), `2` = Twitch only (message optional). `ageRating` is optional; 18+ and higher add an indented mature-audience warning to the Discord go-live embed, lower or missing ratings add nothing. Old string format is auto-migrated to objects on save. |
+| `Data/favourites.json` | Favourite streamer list with custom go live alert messages. Object format: `{ "username": { "message": "...", "tags": ["discord", "twitch"], "ageRating": "18+" } }`. Tags are independent switches: `discord` posts go live embeds, `twitch` keeps Twitch first chat shoutouts, `shoutout` mirrors the name into the Discord shoutout list. `ageRating` is optional; 18+ and higher add an indented mature audience warning to the Discord go live embed, lower or missing ratings add nothing. Legacy string entries and `type` values migrate on load. |
 | `Data/twitch_tokens.json` | Twitch OAuth access/refresh tokens (auto-refreshed at runtime) |
 | `Data/sevenTvPreferences.json` | Per-user 7TV channel, emote set, and image size preferences |
 | `Data/argData.json` | AETHER-OS terminal state (cwd, coherence, action history) |

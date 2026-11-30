@@ -20,6 +20,7 @@ public class LiveGuestService
         if (newState.VoiceChannel != null) return;
 
         if (user is not SocketGuildUser guildUser) return;
+        if (Config.LiveGuestRoleId == 0) return;
 
         SocketRole? role = guildUser.Guild.GetRole(Config.LiveGuestRoleId);
         if (role == null) return;

@@ -7,6 +7,8 @@ public static class SuggestionRedeem
 {
     public static async Task Handle(RedemptionContext ctx)
     {
+        if (Config.SuggestionChannelId == 0) return;
+
         ITextChannel? channel = ctx.Discord.GetChannel(Config.SuggestionChannelId) as ITextChannel;
         if (channel == null)
         {

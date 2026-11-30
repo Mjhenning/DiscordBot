@@ -163,6 +163,7 @@ public class ModerationLogs
 
     async Task<IMessageChannel?> GetLogChannel()
     {
+        if (Config.ModLogChannelId == 0) return null;
         return _client.GetChannel(Config.ModLogChannelId) as IMessageChannel;
     }
 

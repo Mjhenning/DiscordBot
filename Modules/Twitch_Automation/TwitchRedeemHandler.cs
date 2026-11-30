@@ -29,11 +29,11 @@ public class TwitchRedeemHandler
         _eventSubClient = eventSubClient;
         _discordSocket  = discordSocket;
 
-        _handlers = new Dictionary<string, Func<RedemptionContext, Task>>
-        {
-            { Config.SuggestRewardId, SuggestionRedeem.Handle },
-            { Config.QuoteRewardId,   QuoteRedeem.Handle },
-        };
+        _handlers = new Dictionary<string, Func<RedemptionContext, Task>>();
+        if (!string.IsNullOrWhiteSpace(Config.SuggestRewardId))
+            _handlers[Config.SuggestRewardId] = SuggestionRedeem.Handle;
+        if (!string.IsNullOrWhiteSpace(Config.QuoteRewardId))
+            _handlers[Config.QuoteRewardId] = QuoteRedeem.Handle;
 
         _eventSubClient.WebsocketConnected                        += OnWebsocketConnected;
         _eventSubClient.ChannelPointsCustomRewardRedemptionUpdate += OnRedemptionUpdated;
@@ -46,6 +46,7 @@ public class TwitchRedeemHandler
     async Task OnWebsocketConnected(object? sender, WebsocketConnectedArgs e)
     {
         if (e.IsRequestedReconnect) return;
+        if (Config.TwitchUserId == 0 || _handlers.Count == 0) return;
 
         // ensure token is valid before subscribing
         await _tokenManager.GetValidAccessTokenAsync(TwitchProfile.Broadcaster);
@@ -61,7 +62,7 @@ public class TwitchRedeemHandler
                         "1",
                         new Dictionary<string, string>
                         {
-                            { "broadcaster_user_id", Config.TwitchUserId },
+                            { "broadcaster_user_id", Config.TwitchUserId.ToString() },
                             { "reward_id",           rewardId            }
                         },
                         TwitchLib.Api.Core.Enums.EventSubTransportMethod.Websocket,
