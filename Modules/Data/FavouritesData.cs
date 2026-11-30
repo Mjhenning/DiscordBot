@@ -177,6 +177,22 @@ public class FavouritesData
     // case-insensitive lookup, Twitch logins come through lowercase
     public bool Contains(string username) => Entries.ContainsKey(username);
 
+    public bool Add(string username, IEnumerable<string> tags, string? ageRating)
+    {
+        if (Entries.ContainsKey(username)) return false;
+
+        Entries[username] = new FavouritesEntry
+        {
+            Message = "",
+            Tags = new HashSet<string>(
+                tags.Where(t => FavouriteTags.All.Contains(t, StringComparer.OrdinalIgnoreCase))
+                    .Select(t => t.ToLowerInvariant()),
+                StringComparer.OrdinalIgnoreCase),
+            AgeRating = string.IsNullOrWhiteSpace(ageRating) ? null : ageRating.Trim()
+        };
+        return true;
+    }
+
     public bool HasTag(string username, string tag) =>
         Entries.TryGetValue(username, out FavouritesEntry? entry) && entry.HasTag(tag);
 

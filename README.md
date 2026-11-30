@@ -74,7 +74,7 @@ A feature-rich Discord bot built in C# for the channel **F0XTA1L**. Built with [
     - `TWITCH_CLIENT_ID` / `TWITCH_CLIENT_SECRET` - Twitch API credentials
     - `TWITCH_CHANNEL_NAME` / `TWITCH_USER_ID` - Your Twitch channel name and numeric ID
     - `TWITCH_BOT_NAME` - Your Twitch bot account username (used for IRC chat connection)
-   - `FOX_DISCORD_ID` - Your Discord user ID (used for collab view filtering)
+   - `BOT_OWNER_ID` - Your Discord user ID (used for collab view filtering and favourite message requests)
    
    Channel and role IDs (all numeric):
    - `TWITCH_NOTIFY_CHANNEL_ID` - Where go-live notifications post
@@ -141,6 +141,9 @@ The bot will:
 | `/moderate` | Open the user management menu: warn, ban, kick, manage roles, or assign live guest role (testing) |
 | `/collab` | Start a collaboration request: pick date, fill modal, invite collaborators, confirm and send DMs (requires "Proxy Hosts" and "🔧 Processes" roles) |
 | `/postlink` | Post the account linking embed with a "Link Twitch" button to the current channel |
+| `/shoutout add <username> [ageRating]` | Add a favourite, choose tags from a menu, and request a custom go-live message from the owner when the discord tag is set |
+| `/shoutout edit [ageRating]` | Pick an existing favourite from a menu and update its tags and rating |
+| `/shoutout remove` | Pick an existing favourite from a menu and delete it entirely |
 
 ### AETHER-OS Terminal
 
@@ -165,6 +168,9 @@ The bot will:
 
 ### Reaction Roles (`Modules/Commands/ReactionRoles.cs`)
 Multi-step interactive wizard. The add flow: select channel → select message (last 5 shown) → capture emoji via real Discord reaction → choose roles to add/remove → confirm. The remove flow: multi-select from configured entries → confirm deletion. Uses an in-memory session dictionary keyed by user ID. Data persists to `Data/reaction_roles.json`.
+
+### Favourite Shoutouts (`Modules/Commands/ShoutoutModule.cs`)
+Mod only. Add, edit, and remove favourites through select menus instead of editing JSON by hand. Tags are independent switches: `discord` posts go-live embeds, `twitch` keeps first-chat automated shoutouts, and `shoutout` mirrors the name into a dedicated Discord channel. Adding the `discord` tag DMs the owner a button that opens a modal for the custom go-live message.
 
 ### Stream Schedule (`Modules/Commands/Schedule.cs` + `Modules/Data/ScheduleData.cs` + `Services/TwitchScheduleService.cs`)
 Weekly schedule manager with four actions: Add (day picker → modal with title, time, optional game name that resolves a Twitch category ID), Remove (multi-select), View (ephemeral embed), and Publish (posts styled embed with role mention, or refreshes existing message). Auto-resets weekly via a timer (Sunday 23:30). Entries are synced to the Twitch channel schedule API.
@@ -222,7 +228,8 @@ DiscordBot/
 ├── Modules/
 │   ├── Commands/
 │   │   ├── ReactionRoles.cs        # /reactionrole wizard (add/remove)
-│   │   └── Schedule.cs             # /streamschedule and /resetschedule
+│   │   ├── Schedule.cs             # /streamschedule and /resetschedule
+│   │   └── ShoutoutModule.cs       # /shoutout add, edit, remove and owner DM modal
 │   ├── Moderation/
 │   │   ├── ModerationLogs.cs       # Audit event handler (messages, members, voice)
 │   │   └── UserManagement.cs       # /moderate moderation menu (testing)

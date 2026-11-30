@@ -421,7 +421,7 @@ public class CollabModule : InteractionModuleBase<SocketInteractionContext>
 
     List<CollabEntry> FoxCollabs()
     {
-        return _data.GetFoxCollabs(Config.FoxId)
+        return _data.GetFoxCollabs(Config.BotOwnerId)
             .OrderBy(x => x.ScheduledAtParsed)
             .ToList();
     }
