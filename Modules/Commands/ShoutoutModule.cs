@@ -6,6 +6,7 @@ using DiscordBot.Data;
 
 namespace DiscordBot.Modules;
 
+[Group("shoutout", "Manage favourite shoutouts")]
 public class ShoutoutModule : InteractionModuleBase<SocketInteractionContext>
 {
     const int MaxMenuOptions = 25;
