@@ -52,6 +52,7 @@ ServiceProvider services = new ServiceCollection()
     .AddSingleton<ScheduleData>()
     .AddSingleton<CollabData>()
     .AddSingleton<FavouritesData>()
+    .AddSingleton<FavouritesShoutoutStore>()
     .AddSingleton<TodoCaptureData>()
     
     //-----twitch related-----
@@ -65,6 +66,7 @@ ServiceProvider services = new ServiceCollection()
     .AddSingleton<Twitch_Notifier>()
     .AddSingleton<TwitchRedeemHandler>()
     .AddSingleton<FavouritesLiveNoti>()
+    .AddSingleton<FavouritesShoutoutWatcher>()
     .AddSingleton<TwitchScheduleService>()
     .AddSingleton<CollabRequestCache>()
     .AddSingleton<CollabService>()
@@ -114,6 +116,7 @@ CoherenceWatcher watcher = services.GetRequiredService<CoherenceWatcher>();
 TokenManager tokenManager = services.GetRequiredService<TokenManager>();
 CollabCleanupService cleanup = services.GetRequiredService<CollabCleanupService>();
 TodoCaptureData todoCaptureData = services.GetRequiredService<TodoCaptureData>();
+FavouritesShoutoutWatcher favouritesShoutoutWatcher = services.GetRequiredService<FavouritesShoutoutWatcher>();
 
 //--------------------------------TWITCH TOKEN AUTH--------------------------------
 // refresh if expired, full OAuth if no refresh token.
