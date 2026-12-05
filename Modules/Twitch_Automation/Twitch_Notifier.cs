@@ -27,6 +27,12 @@ public class Twitch_Notifier
     // ensures only one thread reads or writes TwitchSession/TwitchVOD at a time
      readonly SemaphoreSlim _sessionLock = new(1, 1);
 
+    // poll fallback, EventSub can miss go live during reconnect churn
+    readonly SemaphoreSlim _pollLock = new(1, 1);
+    System.Timers.Timer? _pollTimer;
+    const double PollIntervalMs = 60_000;
+    string _announcedStartedAt = "";
+
     static readonly HttpClient HttpClient = new();
 
 
@@ -87,6 +93,18 @@ public class Twitch_Notifier
 
         await _eventSubClient.ConnectAsync();
         Logger.Log("[Info] ConnectAsync returned");
+
+        // broadcaster go live is announced by poll as the source of truth
+        // eventsub remains useful for channel.update and fast offline
+        _pollTimer = new System.Timers.Timer(PollIntervalMs)
+        {
+            AutoReset = true
+        };
+        _pollTimer.Elapsed += async (_, _) => await PollForStreamStateAsync();
+        _pollTimer.Start();
+
+        // catch a stream that is already live before startup finishes
+        await PollForStreamStateAsync();
     }
 
 
@@ -175,15 +193,22 @@ public class Twitch_Notifier
 
 
     //---------------------STREAM ONLINE---------------------
-    // fires when Twitch detects the channel goes live
-    // if the token is stale it refreshes once and retries transparently
+    // eventsub hint only, poll is the source of truth for go live
     async Task OnStreamOnline(object? sender, StreamOnlineArgs args)
     {
         Logger.Log("[Info] OnStreamOnline fired");
+        await PollForStreamStateAsync();
+    }
+
+    //-----POLL STREAM STATE-----
+    // polls the broadcaster so reconnect churn cannot swallow go live
+    async Task PollForStreamStateAsync()
+    {
+        if (Config.TwitchUserId == 0) return;
+        if (!_pollLock.Wait(0)) return;
 
         try
         {
-            // fetch current stream info (title, game, viewer count, thumbnail)
             GetStreamsResponse? result = await _twitchClient.ExecuteAsync(
                 TwitchProfile.Broadcaster,
                 api => api.Helix.Streams.GetStreamsAsync(
@@ -192,15 +217,87 @@ public class Twitch_Notifier
                 )
             );
 
-            Logger.Log($"[Info] GetStreams returned {result?.Streams?.Length ?? 0} stream(s)");
-
-            if (result?.Streams == null || result.Streams.Length == 0)
+            if (result?.Streams != null && result.Streams.Length > 0)
             {
-                Logger.Log("[Warning] OnStreamOnline: no streams returned");
+                var stream = result.Streams[0];
+                await HandleLiveStreamAsync(
+                    stream.UserId,
+                    stream.Title,
+                    stream.GameName,
+                    stream.ThumbnailUrl,
+                    stream.ViewerCount,
+                    stream.StartedAt);
                 return;
             }
 
-            // fetch user info (avatar URL)
+            bool wasLive;
+            await _sessionLock.WaitAsync();
+            try { wasLive = TwitchSession.CurrentlyLive; }
+            finally { _sessionLock.Release(); }
+
+            if (wasLive)
+            {
+                Logger.Log("[Info] Poll detected offline state");
+                await HandleStreamOfflineAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Log($"[Warning] Stream poll failed: {ex.Message}");
+        }
+        finally
+        {
+            _pollLock.Release();
+        }
+    }
+
+    async Task HandleLiveStreamAsync(
+        string userId,
+        string title,
+        string gameName,
+        string thumbnailUrl,
+        int viewerCount,
+        DateTime startedAtUtc)
+    {
+        bool needsNotify;
+        bool needsAvatar;
+
+        await _sessionLock.WaitAsync();
+        try
+        {
+            string startedAt = startedAtUtc.ToUniversalTime().ToString("o");
+            needsNotify = !TwitchSession.CurrentlyLive || TwitchSession.PublishedMessageId == 0 || _announcedStartedAt != startedAt;
+            needsAvatar = string.IsNullOrWhiteSpace(TwitchSession.TwitchAvatarUrl) || TwitchSession.UserId != userId;
+
+            TwitchSession.UserId        = userId;
+            TwitchSession.CurrentlyLive = true;
+            TwitchSession.Title         = title;
+            TwitchSession.GameName      = gameName;
+            TwitchSession.ThumbnailUrl  = thumbnailUrl
+                .Replace("{width}", "1920")
+                .Replace("{height}", "1080");
+            TwitchSession.ViewerCount   = viewerCount;
+            TwitchSession.StartedAt     = new DateTimeOffset(startedAtUtc, TimeSpan.Zero);
+
+            if (needsNotify)
+                _announcedStartedAt = startedAt;
+        }
+        finally
+        {
+            _sessionLock.Release();
+        }
+
+        if (needsAvatar)
+            await RefreshAvatarAsync();
+
+        if (needsNotify)
+            await OnStreamReceived();
+    }
+
+    async Task RefreshAvatarAsync()
+    {
+        try
+        {
             GetUsersResponse? userResult = await _twitchClient.ExecuteAsync(
                 TwitchProfile.Broadcaster,
                 api => api.Helix.Users.GetUsersAsync(
@@ -209,46 +306,15 @@ public class Twitch_Notifier
                 )
             );
 
-            Logger.Log($"[Info] GetUsers returned {userResult?.Users?.Length ?? 0} user(s)");
+            if (userResult?.Users == null || userResult.Users.Length == 0) return;
 
-            if (userResult?.Users == null || userResult.Users.Length == 0)
-            {
-                Logger.Log("[Warning] OnStreamOnline: no users returned");
-                return;
-            }
-
-            // lock session and populate it with fresh stream data
             await _sessionLock.WaitAsync();
-            try
-            {
-                TwitchSession.TwitchAvatarUrl = userResult.Users[0].ProfileImageUrl;
-                TwitchSession.UserId          = result.Streams[0].UserId;
-                TwitchSession.CurrentlyLive   = true;
-                TwitchSession.Title           = result.Streams[0].Title;
-                TwitchSession.GameName        = result.Streams[0].GameName;
-                TwitchSession.ThumbnailUrl    = result.Streams[0].ThumbnailUrl
-                    .Replace("{width}", "1920")
-                    .Replace("{height}", "1080");
-                TwitchSession.ViewerCount     = result.Streams[0].ViewerCount;
-                TwitchSession.StartedAt       = new DateTimeOffset(result.Streams[0].StartedAt, TimeSpan.Zero);
-            }
-            finally
-            {
-                _sessionLock.Release();
-            }
-
-            Logger.Log(
-                $"[Info] Session populated — " +
-                $"Title: {TwitchSession.Title}, " +
-                $"Game: {TwitchSession.GameName}, " +
-                $"Viewers: {TwitchSession.ViewerCount}"
-            );
-
-            await OnStreamReceived();
+            try { TwitchSession.TwitchAvatarUrl = userResult.Users[0].ProfileImageUrl; }
+            finally { _sessionLock.Release(); }
         }
         catch (Exception ex)
         {
-            Logger.Log($"[Error] OnStreamOnline failed: {ex}");
+            Logger.Log($"[Warning] Failed to refresh Twitch avatar: {ex.Message}");
         }
     }
 
@@ -258,6 +324,17 @@ public class Twitch_Notifier
     async Task OnStreamReceived()
     {
         if (Config.TwitchNotifyChannelId == 0) return;
+
+        bool alreadyPublished;
+        await _sessionLock.WaitAsync();
+        try { alreadyPublished = TwitchSession.PublishedMessageId != 0; }
+        finally { _sessionLock.Release(); }
+
+        if (alreadyPublished)
+        {
+            Logger.Log("[Info] Go live notification already published, skipping duplicate");
+            return;
+        }
 
         Logger.Log("[Info] OnStreamReceived called");
 
@@ -314,7 +391,11 @@ public class Twitch_Notifier
     async Task OnStreamOffline(object? sender, StreamOfflineArgs args)
     {
         Logger.Log("[Info] OnStreamOffline fired");
+        await HandleStreamOfflineAsync();
+    }
 
+    async Task HandleStreamOfflineAsync()
+    {
         await _sessionLock.WaitAsync();
         try
         {
@@ -349,6 +430,7 @@ public class Twitch_Notifier
             {
                 TwitchSession = new StreamSession();
                 TwitchVOD     = new TwitchVOD();
+                _announcedStartedAt = "";
             }
             finally { _sessionLock.Release(); }
 
